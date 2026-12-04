@@ -601,6 +601,19 @@ globals:
     type: int
     restore_value: no
     initial_value: "0"
+  # --- [JP fork #22 2026-12-04] Floor Trim：パルスの開始（0＝出していない）、次に出してよい時刻（0＝いつでも）、csv 用 ---
+  - id: jp22_start_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: jp22_next_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: jp22_csv_state
+    type: int
+    restore_value: no
+    initial_value: "0"
   - id: household_snap_seq
     type: uint32_t
     restore_value: no
@@ -1564,6 +1577,39 @@ script:
               }
               id(jp17_csv_state) = jp17_state;
 
+              // ---- [JP fork #22 2026-12-04] Floor Trim：狙いが Floor（#20）に固定のまま、車が高い電流で居座ったら弱いパルス ----
+              int jp22_state = 0;   // CSV 用：0＝対象外、1＝パルス中、2＝待ち
+              {
+                const uint32_t on_ms = (uint32_t)(id(jp22_trim_on_s).state * 1000.0f);
+                const uint32_t wait_ms = (uint32_t)(id(jp22_trim_wait_s).state * 1000.0f);
+                const float above = id(jp22_trim_above_a).state;
+                const bool pinned = jp20_on && target <= jp20_floor + 0.01f;
+                const bool want = on_ms > 0 && pinned && car_charging && !is_handoff &&
+                                  strcmp(zone, "HOLD") == 0 && actual <= avail_main_min;
+                const bool waiting = id(jp22_next_ms) != 0 && (int32_t)(now_ms - id(jp22_next_ms)) < 0;
+                if (want && id(jp22_start_ms) != 0) {
+                  if (now_ms - id(jp22_start_ms) < on_ms) {
+                    jp22_state = 1;
+                  } else {
+                    id(jp22_start_ms) = 0;
+                    id(jp22_next_ms) = now_ms + wait_ms;
+                    jp22_state = 2;
+                  }
+                } else if (want && !waiting && actual >= target + above) {
+                  id(jp22_start_ms) = now_ms;
+                  jp22_state = 1;
+                } else {
+                  if (id(jp22_start_ms) != 0) { id(jp22_start_ms) = 0; id(jp22_next_ms) = now_ms + wait_ms; }
+                  if (want && waiting) jp22_state = 2;
+                }
+                if (jp22_state == 1) {
+                  pub = twc_breaker + 0.2f;
+                  zone = "FLOOR_TRIM";
+                  id(zone_brake_until_ms) = now_ms + recovery_hold_ms;   // パルス直後に INCREASE に戻さない
+                }
+              }
+              id(jp22_csv_state) = jp22_state;
+
               const float pub_candidate = pub;
               const uint32_t min_dwell_ms = (uint32_t)(id(zone_steering_min_dwell_s).state * 1000.0f);
               // Bypassed on the exact FLOOR_REACHED handoff cycle -- we
@@ -1589,7 +1635,7 @@ script:
               // [JP fork #17 修正 2026-11-13] パルスのブレーキ中（jp17_state == 1）は待たずに送る。最短保持時間（既定 3 秒）より
               // パルス（既定 2 秒）が短いと、HOLD → ブレーキの上げが毎回待ちに引っかかり、一度も送られなかった（11/13、
               // 10:20〜12:00 に 15.7A のまま充電し続けた）。パルス自体が切替の間隔を決めるので、ここで待つ必要は無い。
-              if (is_handoff || jp17_state == 1 || std::isnan(id(zone_pub_committed)) ||
+              if (is_handoff || jp17_state == 1 || jp22_state == 1 || std::isnan(id(zone_pub_committed)) ||
                   std::fabs(pub_candidate - id(zone_pub_committed)) < 0.01f ||
                   pub_candidate <= id(zone_pub_committed) ||
                   now_ms - id(zone_pub_committed_since_ms) >= min_dwell_ms) {
@@ -1661,7 +1707,7 @@ script:
                     "desired_avail,worst,o_raw,pub,"
                     "fve_offset_kw,vitals_a,vitals_b,vitals_c,vitals_vehicle,contactor_closed,car_charging,grace_active,"
                     "slow_corr,vitals_fresh,snap_a,snap_b,snap_c,low_hold,desired_raw,settle,restart_block,brake_pulse,"
-                    "desired_start");   // [JP fork #21] 末尾に desired_start
+                    "desired_start,floor_trim");   // [JP fork #21] desired_start、[#22] floor_trim
               }
               id(desired_avail_sensor)->publish_state(desired_avail);
               id(desired_avail_raw_sensor)->publish_state(jp14_desired_raw);   // [#14 v2]
@@ -1674,7 +1720,7 @@ script:
                 }
               }
               ESP_LOGI("csv",
-                  "%u,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%.2f,%.2f,%.2f,%d,%.2f,%d,%d,%d,%.2f",
+                  "%u,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%.2f,%.2f,%.2f,%d,%.2f,%d,%d,%d,%.2f,%d",
                   now_ms, mode_str, real_a, real_b, real_c,
                   signed_a, signed_b, signed_c,
                   corr_a, corr_b, corr_c,
@@ -1688,7 +1734,8 @@ script:
                   jp14_low_hold ? 1 : 0, jp14_desired_raw,
                   jp16_settling ? 1 : 0, jp16_block ? 1 : 0,
                   id(zone_steering_engaged) ? id(jp17_csv_state) : 0,
-                  jp20_gate);   // [JP fork #21]
+                  jp20_gate,   // [JP fork #21]
+                  id(zone_steering_engaged) ? id(jp22_csv_state) : 0);   // [JP fork #22]
             }
 
             // Escalation (secondary safety net): a 2-stage STEP function
@@ -2065,6 +2112,45 @@ number:
     optimistic: true
     restore_value: true
     initial_value: 2.0
+
+  # [JP fork #22 2026-12-04] Floor Trim：狙いが Offset Top Up Floor に固定の HOLD 中、実電流 ≥ 狙い＋Above なら
+  # L＋0.2 を Pulse On 秒だけ出し、Wait 秒は待つ。Pulse On 0＝無効（#21 までと同じ）
+  - platform: template
+    id: jp22_trim_on_s
+    name: "Floor Trim Pulse On"
+    icon: "mdi:timer-sand"
+    unit_of_measurement: "s"
+    min_value: 0.0
+    max_value: 5.0
+    step: 0.5
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+  - platform: template
+    id: jp22_trim_above_a
+    name: "Floor Trim Above"
+    icon: "mdi:tune-variant"
+    unit_of_measurement: "A"
+    min_value: 1.0
+    max_value: 5.0
+    step: 0.5
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 2.0
+  - platform: template
+    id: jp22_trim_wait_s
+    name: "Floor Trim Wait"
+    icon: "mdi:timer-sand"
+    unit_of_measurement: "s"
+    min_value: 5.0
+    max_value: 120.0
+    step: 1.0
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 15.0
 
   # How far vitals_vehicle_current has to exceed desired_avail before
   # jumping straight to the HARD STOP band instead of the gentler SLOW
