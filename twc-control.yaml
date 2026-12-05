@@ -1595,7 +1595,8 @@ script:
                     id(jp22_next_ms) = now_ms + wait_ms;
                     jp22_state = 2;
                   }
-                } else if (want && !waiting && actual >= target + above) {
+                } else if (want && !waiting && actual >= target + above &&
+                           actual >= jp20_floor + 1.0f) {   // [JP fork #22b 2026-12-05] 車の最小（6.8A）では打たない
                   id(jp22_start_ms) = now_ms;
                   jp22_state = 1;
                 } else {
