@@ -34,6 +34,7 @@ struct Data {
   float c = 0.0f;
   float vehicle = 0.0f;
   bool contactor = false;
+  bool connected = false;  // [JP fork #23] vehicle_connected
   uint32_t ok_seq = 0;     // 成功するたびに +1
   uint32_t fail_seq = 0;   // 失敗するたびに +1
   int last_err = 0;        // 最後の失敗の理由（esp_err_t か HTTP ステータス、-2 = JSON 不正）
@@ -89,6 +90,7 @@ static bool fetch_once_(Data &out, int &err) {
         if (root["currentC_a"].is<float>()) out.c = root["currentC_a"];
         if (root["vehicle_current_a"].is<float>()) out.vehicle = root["vehicle_current_a"];
         if (root["contactor_closed"].is<bool>()) out.contactor = root["contactor_closed"];
+        if (root["vehicle_connected"].is<bool>()) out.connected = root["vehicle_connected"];
         ok = true;
       }
     }
@@ -118,6 +120,7 @@ static void task_(void *) {
       g_data.c = got.c;
       g_data.vehicle = got.vehicle;
       g_data.contactor = got.contactor;
+      g_data.connected = got.connected;
       g_data.ok_seq++;
     } else {
       g_data.fail_seq++;
