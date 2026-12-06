@@ -523,10 +523,6 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
-  - id: twc_vitals_vehicle_connected   # [JP fork #23] 充電ガンが車に挿さっているか（vitals の vehicle_connected）
-    type: bool
-    restore_value: no
-    initial_value: "false"
 
   # --- JP fork: vitals freshness stamp ---
   # Upstream never needed this: vitals only fed max()-style floors, where a
@@ -2355,7 +2351,6 @@ interval:
             id(twc_vitals_current_c) = d.c;
             id(twc_vitals_vehicle_current) = d.vehicle;
             id(twc_vitals_contactor_closed) = d.contactor;
-            id(twc_vitals_vehicle_connected) = d.connected;   // [JP fork #23]
             // JP fork: stamp freshness -- the slow-meter reconstruction in
             // recompute_ct adds vitals to a held snapshot and must not do so
             // with a stale value (see twc_vitals_stale_ms).
@@ -2380,12 +2375,6 @@ binary_sensor:
   - platform: status
     name: "TWC HA Link OK"
     id: ha_link_ok
-
-  # [JP fork #23 2026-12-06] 充電ガンの接続（WC の vitals の vehicle_connected）
-  - platform: template
-    name: "TWC Vehicle Connected"
-    device_class: plug
-    lambda: "return id(twc_vitals_vehicle_connected);"
 
   # --- TWC3's own vitals, ground-truth diagnostic (see twc_vitals_ip above) ---
   - platform: template
@@ -2970,27 +2959,12 @@ modbus_server:
 
 captive_portal:
 
-# [JP fork #23 2026-12-06] 日付を出すための時刻（HA から受け取る）
-time:
-  - platform: homeassistant
-    id: ha_time
-
 # ---------------------------------------------------------------------------
 # [フォーク差分 #6 2026-09-24] 制御則が実際に採用しているモードを HA に出す。
 # 差分 #8 以降は切替自体が ESP 側の Charge From Grid スイッチなので、
 # 操作と実際が食い違うことはない。recompute_ct が実際に走らせた結果の確認用。
 # ---------------------------------------------------------------------------
 text_sensor:
-  # [JP fork #23 2026-12-06] 今日の日付（HA の時刻が来るまでは出さない）
-  - platform: template
-    name: "TWC Date"
-    icon: "mdi:calendar"
-    update_interval: 60s
-    lambda: |-
-      auto t = id(ha_time).now();
-      if (!t.is_valid()) return {};
-      return t.strftime("%Y-%m-%d");
-
   - platform: template
     id: twc_mode_sensor
     name: "TWC Mode"
