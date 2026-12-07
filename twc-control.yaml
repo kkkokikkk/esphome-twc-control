@@ -340,15 +340,14 @@ ota:
     password: !secret ota_password
 
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
+  # 2026-12-07 屋外機器専用の IoT 網へ（192.168.10.12）。WC も IoT 網（192.168.10.13）で、
+  # twc-control → WC の TCP 80 だけルーターで許可（proxy_arp）。フォールバック AP は置かない
+  # （屋外で Wi-Fi を妨害されたとき、近くから設定画面に入られる入口になるため）。
+  # Esp32s3-evse の docs/outdoor_device_security.md・docs/iot_segmentation.md
+  ssid: !secret wifi_iot_ssid
+  password: !secret wifi_iot_password
   # 2026-10-03 diagnostic: WiFi power save off (ping 35-50% loss, RTT ~1s with good RSSI)
   power_save_mode: none
-
-  # Fallback AP in case it fails to connect -> you can still reach it to reflash/fix it
-  ap:
-    ssid: "${friendly_name} Fallback"
-    password: !secret ap_password
 
 # [JP fork #11] vitals はもう http_request では取らない（twc_vitals_task.h の
 # 専用タスクが esp_http_client で取る）。このブロックは esp_http_client と
@@ -2957,7 +2956,6 @@ modbus_server:
       - { address: 40006, value_type: U_WORD, read_lambda: "return 0x7261;" }
       - { address: 40007, value_type: U_WORD, read_lambda: "return 0x6300;" }
 
-captive_portal:
 
 # ---------------------------------------------------------------------------
 # [フォーク差分 #6 2026-09-24] 制御則が実際に採用しているモードを HA に出す。
